@@ -48,6 +48,8 @@
     body.role-no-edit-ins [data-edit-ins] { display: none !important; }
     body.role-no-edit-rec [data-edit-rec],
     body.role-no-edit-rec #viewer-btn-edit { display: none !important; }
+    body.role-only-produccion [data-receta-scope="tienda"] { display: none !important; }
+    body.role-only-tienda [data-receta-scope="produccion"] { display: none !important; }
 
     /* Custom thin scrollbar */
     ::-webkit-scrollbar { width: 7px; height: 7px; }
@@ -874,13 +876,15 @@
           <div>
             <label class="block text-xs font-semibold text-slate-700 mb-1">Selecciona tu cargo</label>
             <select id="signup-rol" required class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="servicio_tecnico">Servicio Técnico</option>
               <option value="operaciones">Gerente de Operaciones</option>
               <option value="chef">Chef</option>
               <option value="comercial">Gerente Comercial</option>
               <option value="compras">Gerente de Compras</option>
+              <option value="lider_produccion">Líder de Producción</option>
               <option value="operador">Operador de Producción</option>
-              <option value="gerente">Gerente</option>
-              <option value="cocinero">Líder de Cocina / Cocinero</option>
+              <option value="lider_cocina">Líder de Cocina</option>
+              <option value="cocinero">Cocinero</option>
             </select>
           </div>
           <p id="signup-error" class="hidden text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
@@ -2820,14 +2824,16 @@
     }
 
     const ROLES_CONFIG = {
-      planificacion: { label: 'Coordinador de Planificación', short: 'Planificación', hideCosts: false, noInsumos: false, noCreate: false, noEditIns: false, noEditRec: false },
-      operaciones:   { label: 'Gerente de Operaciones', short: 'Operaciones', hideCosts: false, noInsumos: false, noCreate: true, noEditIns: true, noEditRec: true },
-      chef:          { label: 'Chef', short: 'Chef', hideCosts: false, noInsumos: false, noCreate: true, noEditIns: true, noEditRec: true },
-      comercial:     { label: 'Gerente Comercial', short: 'Comercial', hideCosts: false, noInsumos: false, noCreate: true, noEditIns: false, noEditRec: true },
-      compras:       { label: 'Gerente de Compras', short: 'Compras', hideCosts: false, noInsumos: false, noCreate: true, noEditIns: false, noEditRec: true },
-      operador:      { label: 'Operador de Producción', short: 'Producción', hideCosts: true, noInsumos: true, noCreate: true, noEditIns: true, noEditRec: true },
-      gerente:       { label: 'Gerente', short: 'Gerente', hideCosts: true, noInsumos: true, noCreate: true, noEditIns: true, noEditRec: true },
-      cocinero:      { label: 'Líder de Cocina / Cocinero', short: 'Cocina', hideCosts: true, noInsumos: true, noCreate: true, noEditIns: true, noEditRec: true }
+      planificacion:    { label: 'Coordinador de Planificación', short: 'Planificación',   hideCosts: false, noInsumos: false, noCreate: false, noEditIns: false, noEditRec: false, recipeScope: 'all' },
+      servicio_tecnico: { label: 'Servicio Técnico',             short: 'Soporte',         hideCosts: false, noInsumos: false, noCreate: false, noEditIns: false, noEditRec: false, recipeScope: 'all', isTechSupport: true },
+      operaciones:      { label: 'Gerente de Operaciones',       short: 'Operaciones',     hideCosts: false, noInsumos: false, noCreate: true,  noEditIns: true,  noEditRec: true,  recipeScope: 'all' },
+      chef:             { label: 'Chef',                         short: 'Chef',            hideCosts: false, noInsumos: false, noCreate: true,  noEditIns: true,  noEditRec: true,  recipeScope: 'all' },
+      comercial:        { label: 'Gerente Comercial',            short: 'Comercial',       hideCosts: false, noInsumos: false, noCreate: true,  noEditIns: false, noEditRec: true,  recipeScope: 'all' },
+      compras:          { label: 'Gerente de Compras',           short: 'Compras',         hideCosts: false, noInsumos: false, noCreate: true,  noEditIns: false, noEditRec: true,  recipeScope: 'all' },
+      lider_produccion: { label: 'Líder de Producción',          short: 'Líd. Producción', hideCosts: true,  noInsumos: true,  noCreate: true,  noEditIns: true,  noEditRec: true,  recipeScope: 'produccion' },
+      operador:         { label: 'Operador de Producción',       short: 'Producción',      hideCosts: true,  noInsumos: true,  noCreate: true,  noEditIns: true,  noEditRec: true,  recipeScope: 'produccion' },
+      lider_cocina:     { label: 'Líder de Cocina',              short: 'Líd. Cocina',     hideCosts: true,  noInsumos: true,  noCreate: true,  noEditIns: true,  noEditRec: true,  recipeScope: 'tienda' },
+      cocinero:         { label: 'Cocinero',                     short: 'Cocina',          hideCosts: true,  noInsumos: true,  noCreate: true,  noEditIns: true,  noEditRec: true,  recipeScope: 'tienda' }
     };
 
     let currentRole = 'cocinero';
@@ -2863,15 +2869,18 @@
 
     function applyRole(roleKey) {
       const cfg = ROLES_CONFIG[roleKey] || ROLES_CONFIG.cocinero;
-      currentRole = roleKey;
+      currentRole = ROLES_CONFIG[roleKey] ? roleKey : 'cocinero';
       document.body.classList.toggle('role-hide-costs', cfg.hideCosts);
       document.body.classList.toggle('role-no-insumos', cfg.noInsumos);
       document.body.classList.toggle('role-no-create', cfg.noCreate);
       document.body.classList.toggle('role-no-edit-ins', cfg.noEditIns);
       document.body.classList.toggle('role-no-edit-rec', cfg.noEditRec);
+      document.body.classList.toggle('role-only-produccion', cfg.recipeScope === 'produccion');
+      document.body.classList.toggle('role-only-tienda', cfg.recipeScope === 'tienda');
       const lbl = document.getElementById('current-role-label');
       if (lbl) lbl.textContent = cfg.short;
       if (cfg.noInsumos && activeTab === 'insumos') switchTab('dashboard');
+      if (typeof renderRecetasGrid === 'function') renderRecetasGrid();
     }
 
     async function loadAdminUsers() {
