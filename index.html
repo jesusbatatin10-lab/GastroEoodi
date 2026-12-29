@@ -1091,7 +1091,7 @@
         <i data-lucide="sparkles" class="w-4 h-4 text-amber-400"></i>
         <div>
           <h4 class="text-sm font-bold leading-tight">Joseíto</h4>
-          <p class="text-[10px] text-slate-300 leading-tight">Asistente de recetas y hoja de ruta · GastroEoodi</p>
+          <p class="text-[10px] text-slate-300 leading-tight">Tu chef de GastroEoodi · Recetas y hoja de ruta</p>
         </div>
       </div>
       <button type="button" id="joseito-close" class="p-1 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800">
@@ -2252,7 +2252,82 @@
       document.getElementById('rec-live-margen').textContent = fmtMoney(margen);
     }
 
-    function saveRecetaForm(e) {
+    function isSupabaseReady() {
+      return !!(currentProfile && currentProfile.estado === 'aprobado' && sbSession && sbSession.access_token);
+    }
+
+    async function insertInsumoToSupabase(insObj) {
+      const sbRow = {
+        codigo: insObj.codigo, nombre: insObj.nombre, categoria: insObj.categoria,
+        proveedor: insObj.proveedor || '', cantidad_compra: Number(insObj.cantidadCompra) || 1,
+        unidad: insObj.unidad || 'g', precio_compra: Number(insObj.precioCompra) || 0,
+        merma: Number(insObj.merma) || 0
+      };
+      const res = await sbFetch('/rest/v1/insumos', {
+        method: 'POST',
+        headers: { 'Prefer': 'return=representation' },
+        body: JSON.stringify(sbRow)
+      });
+      if (res.ok && Array.isArray(res.data) && res.data[0] && res.data[0].id) {
+        return res.data[0].id;
+      }
+      return null;
+    }
+
+    async function syncRecetaToSupabase(obj, isLocalNew) {
+      const sbRow = {
+        sku: obj.sku || null,
+        nombre: obj.nombre,
+        marca: obj.marca,
+        categoria: obj.categoria,
+        porciones: Number(obj.porciones) || 1,
+        peso_unit: obj.pesoUnit || '',
+        prep_min: Number(obj.prepMin) || 0,
+        coccion_min: Number(obj.coccionMin) || 0,
+        empaque_unit: Number(obj.empaqueUnit) || 0,
+        fc_objetivo: Number(obj.fcObjetivo) || 30,
+        procedimiento: obj.procedimiento || '',
+        notas: obj.notas || '',
+        alergenos: obj.alergenos || '',
+        foto_url: obj.foto || ''
+      };
+      let recetaId = obj.id;
+      let res;
+      if (isLocalNew || String(obj.id).startsWith('rec_')) {
+        res = await sbFetch('/rest/v1/recetas', {
+          method: 'POST',
+          headers: { 'Prefer': 'return=representation' },
+          body: JSON.stringify(sbRow)
+        });
+        if (!res.ok) return { ok: false, error: res.error || 'Error guardando receta en Supabase' };
+        if (Array.isArray(res.data) && res.data[0] && res.data[0].id) {
+          recetaId = res.data[0].id;
+        }
+      } else {
+        res = await sbFetch('/rest/v1/recetas?id=eq.' + encodeURIComponent(obj.id), {
+          method: 'PATCH',
+          body: JSON.stringify(sbRow)
+        });
+        if (!res.ok) return { ok: false, error: res.error || 'Error actualizando receta en Supabase' };
+        await sbFetch('/rest/v1/detalle_receta?receta_id=eq.' + encodeURIComponent(recetaId), { method: 'DELETE' });
+      }
+      const validIngs = (obj.ingredientes || []).filter(ig => ig.insumoId && !String(ig.insumoId).startsWith('ins_') && Number(ig.cantidadLote) > 0);
+      if (validIngs.length) {
+        const detRows = validIngs.map(ig => ({
+          receta_id: recetaId,
+          insumo_id: ig.insumoId,
+          cantidad_lote: Number(ig.cantidadLote) || 0
+        }));
+        const detRes = await sbFetch('/rest/v1/detalle_receta', {
+          method: 'POST',
+          body: JSON.stringify(detRows)
+        });
+        if (!detRes.ok) return { ok: false, error: detRes.error || 'Error guardando ingredientes en Supabase' };
+      }
+      return { ok: true, id: recetaId };
+    }
+
+    async function saveRecetaForm(e) {
       e.preventDefault();
       const id = document.getElementById('rec-id').value;
       const obj = {
@@ -2277,18 +2352,28 @@
       if (id) {
         const idx = state.recetas.findIndex(r => r.id === id);
         if (idx >= 0) state.recetas[idx] = obj;
-        showToast(`Ficha "${obj.nombre}" actualizada.`);
       } else {
         state.recetas.unshift(obj);
-        showToast(`Ficha "${obj.nombre}" creada.`);
       }
 
       saveState();
       closeModal('modal-receta');
       renderAll();
+
+      if (isSupabaseReady()) {
+        const syncRes = await syncRecetaToSupabase(obj, !id);
+        if (syncRes.ok) {
+          await loadDataFromSupabase();
+          showToast(id ? `Ficha "${obj.nombre}" actualizada en la nube.` : `Ficha "${obj.nombre}" guardada en la nube.`);
+        } else {
+          showToast(`Guardada local, pero error en Supabase: ${syncRes.error}`);
+        }
+      } else {
+        showToast(id ? `Ficha "${obj.nombre}" actualizada.` : `Ficha "${obj.nombre}" creada.`);
+      }
     }
 
-    function duplicateReceta(id) {
+    async function duplicateReceta(id) {
       const orig = state.recetas.find(r => r.id === id);
       if (!orig) return;
       const copy = {
@@ -2301,16 +2386,29 @@
       state.recetas.unshift(copy);
       saveState();
       renderAll();
+      if (isSupabaseReady()) {
+        const syncRes = await syncRecetaToSupabase(copy, true);
+        if (syncRes.ok) {
+          await loadDataFromSupabase();
+          showToast(`Ficha duplicada en la nube como "${copy.nombre}".`);
+          return;
+        }
+      }
       showToast(`Ficha duplicada como "${copy.nombre}".`);
     }
 
     function deleteReceta(id) {
       const r = state.recetas.find(x => x.id === id);
       if (!r) return;
-      askConfirm('Eliminar Ficha Técnica', `¿Seguro que deseas eliminar "${r.nombre}"?`, () => {
+      askConfirm('Eliminar Ficha Técnica', `¿Seguro que deseas eliminar "${r.nombre}"?`, async () => {
         state.recetas = state.recetas.filter(x => x.id !== id);
         saveState();
         renderAll();
+        if (isSupabaseReady() && !String(id).startsWith('rec_')) {
+          await sbFetch('/rest/v1/detalle_receta?receta_id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
+          await sbFetch('/rest/v1/recetas?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
+          await loadDataFromSupabase();
+        }
         showToast(`Ficha "${r.nombre}" eliminada.`);
       });
     }
@@ -3725,7 +3823,7 @@
       });
 
       const btnConfirmImport = document.getElementById('btn-confirm-import-ficha');
-      if (btnConfirmImport) btnConfirmImport.addEventListener('click', () => {
+      if (btnConfirmImport) btnConfirmImport.addEventListener('click', async () => {
         const checkedBrands = [...document.querySelectorAll('.imp-marca-cb:checked')].map(cb => cb.value);
         if (!checkedBrands.length) {
           showToast('Selecciona al menos una marca.');
@@ -3816,7 +3914,38 @@
         renderAll();
         refreshIcons();
         closeModal('modal-import-ficha');
-        showToast(`¡Listo! ${addedRecs} ficha(s) importada(s) en ${checkedBrands.join(', ')} (${addedIns} insumos nuevos).`);
+
+        if (isSupabaseReady()) {
+          showToast('Guardando fichas e insumos en la nube…');
+          const idMap = {};
+          const newInsObjs = state.insumos.filter(i => String(i.id).startsWith(`ins_${now}_`));
+          for (const insObj of newInsObjs) {
+            const realId = await insertInsumoToSupabase(insObj);
+            if (realId) idMap[insObj.id] = realId;
+          }
+          const newRecObjs = state.recetas.filter(r => String(r.id).startsWith(`rec_${now}_`));
+          let syncedRecs = 0;
+          let syncErrors = 0;
+          for (const recObj of newRecObjs) {
+            const mappedRec = {
+              ...recObj,
+              ingredientes: (recObj.ingredientes || []).map(ig => ({
+                insumoId: idMap[ig.insumoId] || ig.insumoId,
+                cantidadLote: ig.cantidadLote
+              }))
+            };
+            const res = await syncRecetaToSupabase(mappedRec, true);
+            if (res.ok) syncedRecs++; else syncErrors++;
+          }
+          await loadDataFromSupabase();
+          if (syncErrors > 0) {
+            showToast(`Guardadas ${syncedRecs}/${newRecObjs.length} fichas en la nube (${syncErrors} con error).`);
+          } else {
+            showToast(`¡Listo! ${syncedRecs} ficha(s) guardada(s) en la nube (${Object.keys(idMap).length} insumos nuevos).`);
+          }
+        } else {
+          showToast(`¡Listo! ${addedRecs} ficha(s) importada(s) en ${checkedBrands.join(', ')} (${addedIns} insumos nuevos).`);
+        }
       });
 
 
